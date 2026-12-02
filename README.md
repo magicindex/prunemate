@@ -127,12 +127,30 @@ fnos-cli app install-fpk /vol1/1000/prunemate.fpk --volume-id <卷ID> --yes
 
 ### 方式一：命令行改（推荐，升级不丢）
 
+**先确认容器名**——不同安装包名字不一样，填错会报 `No such container`：
+
 ```bash
-docker exec prunemate python prunemate.py --set-password '你的新密码'
-docker restart prunemate
+docker ps --format '{{.Names}}' | grep prune
 ```
 
-单机版把容器名换成 `prunemate-lite`。
+| 装的是哪个包 | 容器名 |
+|---|---|
+| `prunemate-lite.fpk`（单机版） | `prunemate-lite` |
+| `prunemate.fpk`（完整版） | `prunemate` |
+
+然后执行（下面以单机版为例）：
+
+```bash
+docker exec prunemate-lite python prunemate.py --set-password '你的新密码'
+docker restart prunemate-lite
+```
+
+完整版把两处 `prunemate-lite` 换成 `prunemate`。
+
+> 常见错误：
+> - `docker exec prunemate ...` → `No such container: prunemate`（装的是单机版，容器名带 `-lite`）
+> - `docker exec prunemate` 后面不跟命令 → `docker exec requires at least 2 arguments`
+> - `docker exec prunemate / python ...` 多打了一个 `/` → 容器名被当成 `prunemate`
 
 命令会把新哈希写入 `/config/auth.json`（数据目录里），**升级或重建容器都不会覆盖**。
 
@@ -473,7 +491,8 @@ Docker 重启会重建这个文件（换 inode），容器里看到的还是旧�
 ### 忘记密码了
 
 ```bash
-docker exec prunemate rm -f /config/auth.json && docker restart prunemate
+docker exec prunemate-lite rm -f /config/auth.json && docker restart prunemate-lite
+# 完整版把 prunemate-lite 换成 prunemate
 ```
 
 删掉持久化的哈希后会回落到包内出厂密码。
@@ -535,6 +554,7 @@ docker exec prunemate rm -f /config/auth.json && docker restart prunemate
 | `v1.4.0-39` | 密码哈希持久化到 `/config/auth.json`，升级不再被覆盖；新增 `--set-password` 与 `PRUNEMATE_INIT_PASSWORD` |
 | `v1.4.0-40` | 挂载 `/var/run` 目录替代 socket 文件（Docker 重启后仍可连）；连接失败时提示重启应用 |
 | `v1.4.0-41` | 更新记录补充 socket 挂载修复的完整排查过程；发布包随 README 重建 |
+| `v1.4.0-42` | README 修正容器名（单机版是 `prunemate-lite`），补充 `No such container` 的三种常见误用 |
 
 ### 网关包的版本号（独立编号）
 
@@ -619,7 +639,8 @@ compose 原来挂载的是 `/var/run/docker.sock` 这个**文件**。Docker 服�
 docker ps | grep prunemate
 
 # 2) 容器内能不能连上 Docker
-docker exec prunemate python -c "import socket;s=socket.socket(socket.AF_UNIX);s.connect('/var/run/docker.sock');print('ok')"
+# 容器名见上方的对照表（单机版 prunemate-lite / 完整版 prunemate）
+docker exec prunemate-lite python -c "import socket;s=socket.socket(socket.AF_UNIX);s.connect('/var/run/docker.sock');print('ok')"
 
 # 3) 看挂载的是文件还是目录
 docker inspect prunemate --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{"\n"}}{{end}}'
