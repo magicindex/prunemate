@@ -125,58 +125,98 @@ fnos-cli app install-fpk /vol1/1000/prunemate.fpk --volume-id <卷ID> --yes
 
 ## 修改密码
 
-### 方式一：命令行改（推荐，升级不丢）
+出厂密码 `LitKgI13KWYI1a` 是给所有人用的默认值，**装完第一件事就是改掉它**。
 
-**先确认容器名**——不同安装包名字不一样，填错会报 `No such container`：
+### 一分钟改完（推荐）
 
-```bash
-docker ps --format '{{.Names}}' | grep prune
-```
-
-| 装的是哪个包 | 容器名 |
-|---|---|
-| `prunemate-lite.fpk`（单机版） | `prunemate-lite` |
-| `prunemate.fpk`（完整版） | `prunemate` |
-
-然后执行（下面以单机版为例）：
+复制下面两行，把 `你的新密码` 换成实际密码：
 
 ```bash
 docker exec prunemate-lite python prunemate.py --set-password '你的新密码'
 docker restart prunemate-lite
 ```
 
-完整版把两处 `prunemate-lite` 换成 `prunemate`。
+**只有一处要注意：容器名。**
 
-> 常见错误：
-> - `docker exec prunemate ...` → `No such container: prunemate`（装的是单机版，容器名带 `-lite`）
-> - `docker exec prunemate` 后面不跟命令 → `docker exec requires at least 2 arguments`
-> - `docker exec prunemate / python ...` 多打了一个 `/` → 容器名被当成 `prunemate`
+| 装的是哪个包 | 容器名 | 命令里的名字 |
+|---|---|---|
+| `prunemate-lite.fpk`（单机版） | `prunemate-lite` | 上面两行直接用 |
+| `prunemate.fpk`（完整版） | `prunemate` | 把 `prunemate-lite` 换成 `prunemate` |
 
-命令会把新哈希写入 `/config/auth.json`（数据目录里），**升级或重建容器都不会覆盖**。
+不确定装的是哪个？执行：
 
-### 方式二：安装时指定初始密码
-
-在 compose 里加环境变量：
-
-```yaml
-environment:
-  - PRUNEMATE_INIT_PASSWORD=你的初始密码
+```bash
+docker ps --format '{{.Names}}' | grep prune
 ```
 
-首次启动时用它生成哈希并写入 `auth.json`；之后即使把这个变量删掉、升级重装，
-密码也保持不变（`auth.json` 优先）。
+输出 `prunemate-lite` 就是单机版，输出 `prunemate` 就是完整版。
 
-### 密码是怎么存的
+### 命令报错对照表
+
+| 报错 | 原因 | 正确写法 |
+|---|---|---|
+| `No such container: prunemate` | 装的是单机版，容器叫 `prunemate-lite` | 名字补上 `-lite` |
+| `docker exec requires at least 2 arguments` | `exec` 后面没跟要执行的命令 | 补上 `python prunemate.py --set-password '密码'` |
+| `executable file not found` | 命令里多打了 `/` 或空格错位 | 容器名后空一格再跟命令 |
+| `Error: No such container: prunemate-lite` | 应用没启动 | 应用中心里先启动 PruneMate |
+
+### 改完必须重启容器
+
+哈希是启动时读入内存并缓存的，**不重启不生效**：
+
+```bash
+docker restart prunemate-lite     # 完整版用 prunemate
+```
+
+重启后建议立刻验证一次：
+
+```bash
+# 用新密码登录，返回 302 说明成功；用旧密码应返回 200（停在登录页）
+curl -s -o /dev/null -w '%{http_code}\n' -d 'username=admin&password=你的新密码' http://127.0.0.1:7676/login
+```
+
+### 密码存在哪、升级会不会丢
 
 ```
 优先级：/config/auth.json  >  PRUNEMATE_INIT_PASSWORD  >  PRUNEMATE_AUTH_PASSWORD_HASH
 ```
 
-`auth.json` 只在不存在时由环境变量生成，之后一直是权威来源。文件权限 `0600`。
-里面的哈希是 scrypt（32768 轮），**从哈希反推不出密码**，忘记密码只能用
-`--set-password` 重设。
+| 文件 | 说明 |
+|---|---|
+| `/config/auth.json` | **权威来源**。第一次启动时由环境变量生成，之后一直用它；权限 `0600` |
+| `PRUNEMATE_INIT_PASSWORD` | 可选，明文初始密码，只在 `auth.json` 不存在时生效 |
+| `PRUNEMATE_AUTH_PASSWORD_HASH` | 包内出厂哈希，同样是兜底 |
 
-> 早期版本把哈希写在 compose 里，升级会被覆盖回出厂密码。现在不会了。
+所以：**改过密码之后，升级、卸载重装、重建容器都不会把它覆盖回去**。
+（早期版本把哈希写在 compose 里，一升级就变回出厂密码，这个坑已经修了。）
+
+`/config` 对应宿主机上的应用数据目录：
+
+```
+/vol1/@appshare/prunemate-lite/config/auth.json     # 单机版
+/vol1/@appshare/prunemate/config/auth.json          # 完整版
+```
+
+### 忘记密码怎么办
+
+哈希是 scrypt（32768 轮），**反推不出来**，只能重置：
+
+```bash
+docker exec prunemate-lite rm -f /config/auth.json
+docker restart prunemate-lite
+```
+
+删掉后重启，会回落到包内的出厂密码 `LitKgI13KWYI1a`，登录后再改一次。
+
+### 多台机器用同一个密码
+
+每台各跑一次上面的命令即可。哈希里带随机盐，所以同样的密码在不同机器上
+`auth.json` 内容不同，这是正常的。
+
+### 密码规则
+
+- 长度不限，字母、数字、符号都可以，**含空格请用引号包住**
+- 用户名固定为 `admin`，改不了（由 `PRUNEMATE_AUTH_USER` 控制，需要改 compose）
 
 ## 预构建镜像
 
@@ -490,71 +530,13 @@ Docker 重启会重建这个文件（换 inode），容器里看到的还是旧�
 
 ### 忘记密码了
 
+参见上面「修改密码 → 忘记密码怎么办」。一句话版本：
+
 ```bash
 docker exec prunemate-lite rm -f /config/auth.json && docker restart prunemate-lite
-# 完整版把 prunemate-lite 换成 prunemate
 ```
 
-删掉持久化的哈希后会回落到包内出厂密码。
-
-## 版本号说明
-
-这里有两套编号，别混：
-
-| 编号 | 含义 | 在哪里 |
-|---|---|---|
-| `1.4.0` | **应用版本**，跟上游 anoniemerd/PruneMate 保持一致 | `fpk/manifest` 的 `version` 字段，应用中心显示的就是它 |
-| `v1.4.0` / `v1.4.0-2` / `v1.4.0-3` | **打包修订号** | Git 标签 / Release 标题 |
-
-刻意不把应用版本往上加，原因：fnOS 用 `manifest` 的 `version` 做版本比较，
-写 `1.4.0-1` 容易被当成预发布排在 `1.4.0` 之前，写 `1.4.1` 又对不上上游。
-所以**打包层面的改动一律只体现在标签上**，应用版本严格跟随上游。
-
-副作用：应用中心不会把旧包"升级"成新包，换包需要**先卸载再安装**。
-
-| 标签 | 打包改动 |
-|---|---|
-| `v1.4.0` | 首个打包版本 |
-| `v1.4.0-2` | `os_min_version` 由 `1.2.0` 收紧为实测通过的 `1.2.1010` |
-| `v1.4.0-3` | 应用图标改用软件内置 logo |
-| `v1.4.0-4` | 新增亮色主题（含登录页）与右上角切换按钮 |
-| `v1.4.0-5` | 「预览并运行」「确认并执行」改为危险红；清理项风险说明与标签同色系 |
-| `v1.4.0-6` | 外部主机支持 `X-PruneMate-Token` 请求头认证 |
-| `v1.4.0-7` | 配套改为自举：证书与令牌首次启动自动生成 |
-| `v1.4.0-8` | 配套支持随时重新生成私钥与令牌 |
-| `v1.4.0-9` | **拆分为两个独立安装包**，网关不再塞进本体包 |
-| `v1.4.0-10` | 修正外部主机提示文案（`https://` 与 `tcp://` 两种填法） |
-| `v1.4.0-11` | 外部主机支持**每主机令牌**，界面直接填 |
-| `v1.4.0-12` | compose 显式声明项目名，避免与应用中心的容器名冲突 |
-| `v1.4.0-13` | 外部主机 CA 可在界面粘贴，无需改 compose |
-| `v1.4.0-14` | 令牌容错：粘贴时带换行/空格/前缀也能识别 |
-| `v1.4.0-15` ~ `-16` | CA 改为上传文件；上传改为页内异步，不刷新、不丢内容 |
-| `v1.4.0-17` | 连接失败给出可读原因（证书不匹配 / 令牌无效 / 端口不通） |
-| `v1.4.0-18` | 新增「按地址自动获取 CA」 |
-| `v1.4.0-19` | CA 状态显示证书份数；清除加二次确认 |
-| `v1.4.0-20` | **CA 改为每主机独立**，缩小信任面 |
-| `v1.4.0-21` | 主机卡片显示容器/镜像/占用/可回收；预览逐台展示 |
-| `v1.4.0-22` | 添加 https 主机未提供 CA 时自动获取（TOFU） |
-| `v1.4.0-23` | 新增开关：可关闭自动获取 CA，只用本地上传 |
-| `v1.4.0-24` | README 与界面顶部加入红色安全警示；网关 2377 页同步 |
-| `v1.4.0-25` | 首页禁缓存；主机统计改用 data 属性匹配；加载超时有提示 |
-| `v1.4.0-26` | 新增「刷新统计」按钮 |
-| `v1.4.0-27` | 主机卡片显示上次清理数量与释放空间；清理后自动刷新 |
-| `v1.4.0-28` | 安全警示 30 秒自动收起为按钮，可手动展开；新增「每次都显示」 |
-| `v1.4.0-29` | 编辑主机改为就地表单，可改地址/令牌/CA |
-| `v1.4.0-30` | README 补全版本与边界说明，并随包分发 |
-| `v1.4.0-31` | 三包合并发布（本体 / 网关 / 单机版同一发布窗口） |
-| `v1.4.0-32` | 修复单机版桌面图标后重新合并发布 |
-| `v1.4.0-33` | 前端统一安全解析 JSON；修复单机版清理报错，重新合并发布 |
-| `v1.4.0-34` | 单机版补齐 refreshAll，重新合并发布（本体/网关字节未变） |
-| `v1.4.0-35` | 重建并推送预构建镜像（此前镜像停留在早期版本），README 更新 digest |
-| `v1.4.0-36` | README「本仓库新增或修改的」补充单机版条目与边界原则 |
-| `v1.4.0-37` | 清洗内网地址，发布者地址改为 GitHub，为公开发布做准备 |
-| `v1.4.0-38` | README 恢复显示出厂默认密码（并强调装后立即修改） |
-| `v1.4.0-39` | 密码哈希持久化到 `/config/auth.json`，升级不再被覆盖；新增 `--set-password` 与 `PRUNEMATE_INIT_PASSWORD` |
-| `v1.4.0-40` | 挂载 `/var/run` 目录替代 socket 文件（Docker 重启后仍可连）；连接失败时提示重启应用 |
-| `v1.4.0-41` | 更新记录补充 socket 挂载修复的完整排查过程；发布包随 README 重建 |
-| `v1.4.0-42` | README 修正容器名（单机版是 `prunemate-lite`），补充 `No such container` 的三种常见误用 |
+删掉持久化哈希后会回落到出厂密码 `LitKgI13KWYI1a`。
 
 ### 网关包的版本号（独立编号）
 
